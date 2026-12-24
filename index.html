@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>75-Ball Bingo Room</title>
+  <title>၇၅-လုံး ဘင်ဂိုခန်း (ငွေအစစ်ပွဲ)</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -14,6 +14,7 @@
       --accent: #22c55e;
       --accent-2: #38bdf8;
       --warn: #f59e0b;
+      --gold: #facc15;
       --danger: #ef4444;
       --border: #334155;
     }
@@ -24,7 +25,7 @@
       background: var(--bg);
       color: var(--text);
     }
-    .app { max-width: 1080px; margin: 0 auto; padding: 14px; }
+    .app { max-width: 1120px; margin: 0 auto; padding: 14px; }
     .panel {
       background: var(--card);
       border: 1px solid var(--border);
@@ -33,7 +34,7 @@
       margin-bottom: 12px;
     }
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
     input, select, button {
       padding: 10px 12px;
       border-radius: 8px;
@@ -48,8 +49,10 @@
       font-weight: 700;
       border: none;
     }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.green { background: var(--accent); color: #052e16; }
     button.warn { background: var(--warn); color: #1f1300; }
+    button.gold { background: var(--gold); color: #1f1800; }
     button.danger { background: var(--danger); color: #fff; }
     button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
     .muted { color: var(--muted); font-size: 13px; }
@@ -60,35 +63,55 @@
       background: var(--card-2);
       border: 1px solid var(--border);
     }
+    .badge.gold { border-color: var(--gold); color: var(--gold); font-weight: 700; }
+    .banner-win {
+      background: linear-gradient(135deg, rgba(250,204,21,.22), rgba(34,197,94,.22));
+      border: 2px solid var(--gold);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
     .ball-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .ball {
       width: 58px; height: 58px; border-radius: 50%;
       display: grid; place-items: center; font-weight: 800; line-height: 1.05; text-align: center;
       background: var(--card-2); border: 2px solid var(--accent-2);
     }
-    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    .ball.latest {
+      width: 72px; height: 72px; font-size: 18px;
+      border-color: var(--gold);
+      box-shadow: 0 0 18px rgba(250,204,21,.45);
+    }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 12px; }
     .card {
       background: var(--card-2);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 10px;
     }
-    .card.winner { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(34,197,94,.35); }
+    .card.available { border-style: dashed; border-color: #475569; }
+    .card.winner {
+      border: 2px solid var(--gold);
+      background: #172013;
+      box-shadow: 0 0 0 3px rgba(250,204,21,.28);
+      order: -1;
+    }
     .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px; }
     .cell {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 9px 4px;
+      padding: 8px 3px;
       text-align: center;
       font-weight: 700;
+      font-size: 13px;
       user-select: none;
     }
     .cell.marked { background: var(--accent); color: #052e16; }
+    .cell.win-line { background: var(--gold); color: #1a1300; border-color: #fef08a; }
     .cell.free { background: #0284c7; color: #fff; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { border-bottom: 1px solid var(--border); padding: 8px; text-align: left; }
-    .hidden { display: none; }
   </style>
 </head>
 <body>
@@ -96,8 +119,9 @@
 
   <script type="module">
     const LETTERS = ['B', 'I', 'N', 'G', 'O'];
+    const TOTAL_CARDS = 50;
     const CFG_KEY = 'bingo_supabase_cfg_v1';
-    const DEMO_KEY = 'bingo_demo_state_v1';
+    const REAL_DEMO_KEY = 'bingo_real_event_state_v1';
 
     let supabase = null;
     let cfg = loadCfg();
@@ -114,54 +138,20 @@
     let ticketSub = null;
     let statusMsg = '';
     let showSettings = false;
+    let voiceEnabled = true;
+    let cardFilter = 'all';
+    let lastAnnouncedKey = '';
 
-    let demo = loadDemo();
+    let realState = loadRealState();
 
     function loadCfg() {
-      try {
-        return JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
-      } catch { return {}; }
+      try { return JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); }
+      catch { return {}; }
     }
 
     function saveCfg(url, key) {
       cfg = { url: url.trim(), key: key.trim() };
       localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
-    }
-
-    function defaultDemo() {
-      const rId = 'demo-room-1';
-      return {
-        role: 'host',
-        balance: 500,
-        rooms: [{ id: rId, title: 'Demo Room #1', ticket_price: 50, status: 'open', drawn_numbers: [] }],
-        activeRoomId: rId,
-        tickets: [],
-        walletRequests: []
-      };
-    }
-
-    function loadDemo() {
-      try {
-        const d = JSON.parse(localStorage.getItem(DEMO_KEY) || 'null');
-        return d && Array.isArray(d.rooms) ? d : defaultDemo();
-      } catch { return defaultDemo(); }
-    }
-
-    function saveDemo() {
-      localStorage.setItem(DEMO_KEY, JSON.stringify(demo));
-    }
-
-    function setStatus(msg) {
-      statusMsg = msg;
-      render();
-    }
-
-    function letterFor(num) {
-      if (num <= 15) return 'B';
-      if (num <= 30) return 'I';
-      if (num <= 45) return 'N';
-      if (num <= 60) return 'G';
-      return 'O';
     }
 
     function generateCardNumbers() {
@@ -184,16 +174,129 @@
       return grid;
     }
 
-    function isBingo(grid, drawnSet) {
-      if (!Array.isArray(grid) || grid.length !== 5) return false;
+    function buildFiftyCards(roomId) {
+      return Array.from({ length: TOTAL_CARDS }, (_, i) => ({
+        id: `${roomId}-card-${i + 1}`,
+        room_id: roomId,
+        card_no: i + 1,
+        user_id: null,
+        grid: generateCardNumbers(),
+        status: 'available',
+        is_purchased: false
+      }));
+    }
+
+    function defaultRealState() {
+      const rId = 'event-room-1';
+      return {
+        role: 'host',
+        balance: 1000,
+        rooms: [{ id: rId, title: 'ပွဲအစစ် အခန်း #၁', ticket_price: 50, status: 'open', drawn_numbers: [], winner_ticket_id: null }],
+        activeRoomId: rId,
+        tickets: buildFiftyCards(rId),
+        walletRequests: []
+      };
+    }
+
+    function loadRealState() {
+      try {
+        const d = JSON.parse(localStorage.getItem(REAL_DEMO_KEY) || 'null');
+        return d && Array.isArray(d.rooms) ? d : defaultRealState();
+      } catch { return defaultRealState(); }
+    }
+
+    function saveRealState() {
+      localStorage.setItem(REAL_DEMO_KEY, JSON.stringify(realState));
+    }
+
+    function setStatus(msg) {
+      statusMsg = msg;
+      render();
+    }
+
+    function playChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(660, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.26);
+      } catch {}
+    }
+
+    function announceText(text) {
+      playChime();
+      if (!voiceEnabled || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'my-MM';
+        u.rate = 0.95;
+        window.speechSynthesis.speak(u);
+      } catch {}
+    }
+
+    function letterFor(num) {
+      if (num <= 15) return 'B';
+      if (num <= 30) return 'I';
+      if (num <= 45) return 'N';
+      if (num <= 60) return 'G';
+      return 'O';
+    }
+
+    function getWinningCells(grid, drawnSet) {
+      const cells = new Set();
+      if (!Array.isArray(grid) || grid.length !== 5) return cells;
       const marked = (r, c) => (r === 2 && c === 2) || drawnSet.has(grid[r][c]);
-      for (let i = 0; i < 5; i++) {
-        if ([0,1,2,3,4].every(c => marked(i, c))) return true;
-        if ([0,1,2,3,4].every(r => marked(r, i))) return true;
+
+      for (let r = 0; r < 5; r++) {
+        if ([0,1,2,3,4].every(c => marked(r, c))) {
+          for (let c = 0; c < 5; c++) cells.add(`${r},${c}`);
+        }
       }
-      if ([0,1,2,3,4].every(i => marked(i, i))) return true;
-      if ([0,1,2,3,4].every(i => marked(i, 4 - i))) return true;
-      return false;
+      for (let c = 0; c < 5; c++) {
+        if ([0,1,2,3,4].every(r => marked(r, c))) {
+          for (let r = 0; r < 5; r++) cells.add(`${r},${c}`);
+        }
+      }
+      if ([0,1,2,3,4].every(i => marked(i, i))) {
+        for (let i = 0; i < 5; i++) cells.add(`${i},${i}`);
+      }
+      if ([0,1,2,3,4].every(i => marked(i, 4 - i))) {
+        for (let i = 0; i < 5; i++) cells.add(`${i},${4 - i}`);
+      }
+      return cells;
+    }
+
+    function isBingo(grid, drawnSet) {
+      return getWinningCells(grid, drawnSet).size > 0;
+    }
+
+    function maybeAutoAnnounce(room, roomTickets) {
+      if (!room) return;
+      const drawn = Array.isArray(room.drawn_numbers) ? room.drawn_numbers : [];
+      const key = `${room.id}:${drawn.length}:${room.winner_ticket_id || ''}`;
+      if (key === lastAnnouncedKey) return;
+      lastAnnouncedKey = key;
+
+      if (room.winner_ticket_id) {
+        const wt = roomTickets.find(t => t.id === room.winner_ticket_id);
+        announceText(`ဘင်ဂို အနိုင်ရကတ်မှာ နံပါတ် ${wt?.card_no || ''} ကတ် ဖြစ်ပါတယ်။`);
+        return;
+      }
+      if (drawn.length > 0) {
+        const last = drawn[drawn.length - 1];
+        announceText(`ဘောလုံး ${letterFor(last)} နံပါတ် ${last}`);
+      }
     }
 
     async function initSupabase() {
@@ -217,7 +320,7 @@
         await refreshSupabase();
       } catch (err) {
         mode = 'demo';
-        setStatus('Supabase ချိတ်မရသေးပါ (Demo Mode သုံးနေသည်): ' + err.message);
+        setStatus('Supabase ချိတ်မရသေးပါ - ' + err.message);
       }
     }
 
@@ -239,8 +342,9 @@
       activeRoom = activeRoom ? (rooms.find(r => r.id === activeRoom.id) || rooms[0] || null) : (rooms[0] || null);
 
       if (activeRoom) {
-        const { data: ts } = await supabase.from('tickets').select('*').eq('room_id', activeRoom.id).order('created_at', { ascending: false });
+        const { data: ts } = await supabase.from('tickets').select('*').eq('room_id', activeRoom.id).order('card_no', { ascending: true });
         tickets = ts || [];
+        maybeAutoAnnounce(activeRoom, tickets);
       } else {
         tickets = [];
       }
@@ -265,15 +369,19 @@
     }
 
     window.toggleSettings = () => { showSettings = !showSettings; render(); };
+    window.toggleVoice = () => {
+      voiceEnabled = !voiceEnabled;
+      if (voiceEnabled) announceText('အသံကြော်ငြာ ဖွင့်ထားပါပြီ။');
+      render();
+    };
+    window.setFilter = (f) => { cardFilter = f; render(); };
 
     window.saveSupabaseConfig = async (e) => {
       e.preventDefault();
-      const url = document.getElementById('cfg-url').value;
-      const key = document.getElementById('cfg-key').value;
-      saveCfg(url, key);
+      saveCfg(document.getElementById('cfg-url').value, document.getElementById('cfg-key').value);
       showSettings = false;
       await initSupabase();
-      setStatus(cfg.url && cfg.key ? 'Supabase Config သိမ်းပြီး ချိတ်ဆက်ပြီးပါပြီ။' : 'Demo Mode သို့ ပြောင်းပြီးပါပြီ။');
+      setStatus('Supabase ဆက်တင် သိမ်းပြီးပါပြီ။');
     };
 
     window.clearSupabaseConfig = async () => {
@@ -283,7 +391,7 @@
       session = null;
       mode = 'demo';
       showSettings = false;
-      setStatus('Demo Mode သို့ ပြန်ပြောင်းပြီးပါပြီ။');
+      setStatus('စမ်းသပ်ပွဲမုဒ်သို့ ပြောင်းပြီးပါပြီ။');
     };
 
     window.toggleAuthMode = () => { authMode = authMode === 'login' ? 'register' : 'login'; render(); };
@@ -295,7 +403,7 @@
       const res = authMode === 'register'
         ? await supabase.auth.signUp({ email, password })
         : await supabase.auth.signInWithPassword({ email, password });
-      if (res.error) return setStatus('Auth error: ' + res.error.message);
+      if (res.error) return setStatus('အကောင့် အမှား - ' + res.error.message);
       setStatus('အောင်မြင်ပါသည်။');
     };
 
@@ -311,47 +419,42 @@
       const type = document.getElementById('wr-type').value;
       const amount = Number(document.getElementById('wr-amount').value);
       const note = document.getElementById('wr-note').value.trim();
-      if (!amount || amount <= 0) return setStatus('ပမာဏ မှန်ကန်စွာ ထည့်ပါ။');
+      if (!amount || amount <= 0) return setStatus('ငွေပမာဏ မှန်ကန်စွာ ထည့်ပါ။');
 
       if (mode === 'demo') {
-        demo.walletRequests.unshift({
-          id: 'wr-' + Date.now(),
-          user_id: 'demo-user',
-          type,
-          amount,
-          note,
-          status: 'pending'
+        realState.walletRequests.unshift({
+          id: 'wr-' + Date.now(), user_id: 'demo-user', type, amount, note, status: 'pending'
         });
-        saveDemo();
-        return setStatus('Demo wallet request တင်ပြီးပါပြီ။');
+        saveRealState();
+        return setStatus('ငွေသွင်း/ငွေထုတ် တောင်းဆိုမှု တင်ပြီးပါပြီ။');
       }
 
       const { error } = await supabase.from('wallet_requests').insert({
         user_id: session.user.id, type, amount, note, status: 'pending'
       });
-      if (error) return setStatus('Request error: ' + error.message);
+      if (error) return setStatus('တောင်းဆိုမှု အမှား - ' + error.message);
       await refreshSupabase();
-      setStatus('Request တင်ပြီးပါပြီ။');
+      setStatus('တောင်းဆိုမှု တင်ပြီးပါပြီ။');
     };
 
     window.reviewWalletRequest = async (id, action) => {
       if (mode === 'demo') {
-        const wr = demo.walletRequests.find(x => x.id === id);
+        const wr = realState.walletRequests.find(x => x.id === id);
         if (!wr || wr.status !== 'pending') return;
         wr.status = action;
         if (action === 'approved') {
-          demo.balance = wr.type === 'deposit'
-            ? Number(demo.balance) + Number(wr.amount)
-            : Math.max(0, Number(demo.balance) - Number(wr.amount));
+          realState.balance = wr.type === 'deposit'
+            ? Number(realState.balance) + Number(wr.amount)
+            : Math.max(0, Number(realState.balance) - Number(wr.amount));
         }
-        saveDemo();
-        return setStatus(`Demo ${action} ပြီးပါပြီ။`);
+        saveRealState();
+        return setStatus('အတည်ပြု/ငြင်းပယ် ပြီးပါပြီ။');
       }
 
       const { error } = await supabase.rpc('review_wallet_request', { p_request_id: id, p_action: action });
-      if (error) return setStatus('Review error: ' + error.message);
+      if (error) return setStatus('စစ်ဆေးမှု အမှား - ' + error.message);
       await refreshSupabase();
-      setStatus(`Review ${action} ပြီးပါပြီ။`);
+      setStatus('အတည်ပြု/ငြင်းပယ် ပြီးပါပြီ။');
     };
 
     window.createRoom = async (e) => {
@@ -361,60 +464,68 @@
       if (!title || ticket_price <= 0) return;
 
       if (mode === 'demo') {
-        const r = { id: 'room-' + Date.now(), title, ticket_price, status: 'open', drawn_numbers: [] };
-        demo.rooms.unshift(r);
-        demo.activeRoomId = r.id;
-        saveDemo();
-        return setStatus('Demo Room ဖန်တီးပြီးပါပြီ။');
+        const rId = 'room-' + Date.now();
+        realState.rooms.unshift({
+          id: rId, title, ticket_price, status: 'open', drawn_numbers: [], winner_ticket_id: null
+        });
+        realState.tickets.push(...buildFiftyCards(rId));
+        realState.activeRoomId = rId;
+        saveRealState();
+        return setStatus('ကတ် ၅၀ ပါ အခန်းသစ် ဖန်တီးပြီးပါပြီ။');
       }
 
-      const { error } = await supabase.from('rooms').insert({
+      const { data: roomData, error } = await supabase.from('rooms').insert({
         title, ticket_price, status: 'open', drawn_numbers: [], host_id: session.user.id
+      }).select().single();
+      if (error) return setStatus('အခန်းဖန်တီးမှု အမှား - ' + error.message);
+
+      const gridList = Array.from({ length: TOTAL_CARDS }, () => generateCardNumbers());
+      const { error: seedErr } = await supabase.rpc('seed_room_cards', {
+        p_room_id: roomData.id, p_grid_list: gridList
       });
-      if (error) return setStatus('Room error: ' + error.message);
+      if (seedErr) return setStatus('ကတ် ၅၀ ထုတ်ရာတွင် အမှား - ' + seedErr.message);
+
+      activeRoom = roomData;
       await refreshSupabase();
-      setStatus('Room ဖန်တီးပြီးပါပြီ။');
+      setStatus('ကတ် ၅၀ ကြိုထုတ်ထားသော အခန်း ဖန်တီးပြီးပါပြီ။');
     };
 
     window.selectRoom = async (id) => {
       if (mode === 'demo') {
-        demo.activeRoomId = id;
-        saveDemo();
+        realState.activeRoomId = id;
+        saveRealState();
         return render();
       }
       activeRoom = rooms.find(r => r.id === id) || null;
       await refreshSupabase();
     };
 
-    window.buyTicket = async () => {
-      const room = mode === 'demo' ? demo.rooms.find(r => r.id === demo.activeRoomId) : activeRoom;
-      if (!room) return;
-      const grid = generateCardNumbers();
+    window.buySpecificCard = async (ticketId) => {
+      const room = mode === 'demo' ? realState.rooms.find(r => r.id === realState.activeRoomId) : activeRoom;
+      if (!room || room.status !== 'open') return setStatus('ဒီအခန်းမှာ ကတ်ဝယ်မရတော့ပါ။');
 
       if (mode === 'demo') {
+        const t = realState.tickets.find(x => x.id === ticketId && x.room_id === room.id);
+        if (!t || t.is_purchased) return setStatus('ဒီကတ် ရောင်းပြီးသား ဖြစ်နေပါတယ်။');
         const price = Number(room.ticket_price || 0);
-        if (demo.balance < price) return setStatus('Demo balance မလုံလောက်ပါ။');
-        demo.balance -= price;
-        demo.tickets.unshift({
-          id: 't-' + Date.now(),
-          room_id: room.id,
-          user_id: 'demo-user',
-          grid,
-          status: 'active'
-        });
-        saveDemo();
-        return setStatus('Demo Ticket ဝယ်ပြီးပါပြီ။');
+        if (realState.balance < price) return setStatus('လက်ကျန်ငွေ မလုံလောက်ပါ။');
+        realState.balance -= price;
+        t.is_purchased = true;
+        t.user_id = 'demo-user';
+        t.status = 'active';
+        saveRealState();
+        return setStatus(`(${t.card_no}) ကတ်ကို ဝယ်ယူပြီးပါပြီ။`);
       }
 
-      const { error } = await supabase.rpc('buy_bingo_ticket', { p_room_id: room.id, p_grid: grid });
-      if (error) return setStatus('Ticket error: ' + error.message);
+      const { error } = await supabase.rpc('buy_bingo_card', { p_ticket_id: ticketId });
+      if (error) return setStatus('ကတ်ဝယ်ယူမှု အမှား - ' + error.message);
       await refreshSupabase();
-      setStatus('Ticket ဝယ်ပြီးပါပြီ။');
+      setStatus('ရွေးချယ်ထားသော ကတ်ကို ဝယ်ယူပြီးပါပြီ။');
     };
 
     window.drawNextBall = async () => {
-      const room = mode === 'demo' ? demo.rooms.find(r => r.id === demo.activeRoomId) : activeRoom;
-      if (!room) return;
+      const room = mode === 'demo' ? realState.rooms.find(r => r.id === realState.activeRoomId) : activeRoom;
+      if (!room || room.status === 'finished') return;
 
       if (mode === 'demo') {
         const used = new Set(room.drawn_numbers || []);
@@ -423,65 +534,88 @@
         if (!pool.length) return setStatus('ဘောလုံး ၇၅ လုံး စုံပါပြီ။');
         const next = pool[Math.floor(Math.random() * pool.length)];
         room.drawn_numbers = [...used, next];
-        saveDemo();
-        return setStatus(`နှိုက်ပြီးသား: ${letterFor(next)}-${next}`);
+        saveRealState();
+        const msg = `နှိုက်ပြီးသား - ${letterFor(next)}-${next}`;
+        announceText(`ဘောလုံး ${letterFor(next)} နံပါတ် ${next}`);
+        return setStatus(msg);
       }
 
       const { error } = await supabase.rpc('draw_bingo_ball', { p_room_id: room.id });
-      if (error) return setStatus('Draw error: ' + error.message);
+      if (error) return setStatus('ဘောလုံးနှိုက်မှု အမှား - ' + error.message);
       await refreshSupabase();
-      setStatus('ဘောလုံးအသစ် နှိုက်ပြီးပါပြီ။');
     };
 
     window.claimBingo = async (ticketId) => {
       if (mode === 'demo') {
-        const t = demo.tickets.find(x => x.id === ticketId);
-        const room = demo.rooms.find(r => r.id === t?.room_id);
-        if (!t || !room) return;
+        const t = realState.tickets.find(x => x.id === ticketId);
+        const room = realState.rooms.find(r => r.id === t?.room_id);
+        if (!t || !room || room.status === 'finished') return;
         const drawnSet = new Set(room.drawn_numbers || []);
-        if (!isBingo(t.grid, drawnSet)) return setStatus('BINGO မပြည့်သေးပါ။');
-        const roomTickets = demo.tickets.filter(x => x.room_id === room.id);
-        const pool = Number(room.ticket_price || 0) * roomTickets.length;
-        demo.balance += pool * 0.8;
+        if (!isBingo(t.grid, drawnSet)) return setStatus('ဘင်ဂို မပြည့်သေးပါ။');
+        const soldCount = realState.tickets.filter(x => x.room_id === room.id && x.is_purchased).length;
+        const pool = Number(room.ticket_price || 0) * soldCount;
+        realState.balance += pool * 0.8;
         t.status = 'won';
+        room.winner_ticket_id = t.id;
         room.status = 'finished';
-        saveDemo();
-        return setStatus(`BINGO! 80% ဆုငွေ ${(pool * 0.8).toFixed(2)} ရရှိပါပြီ။`);
+        saveRealState();
+        announceText(`ဘင်ဂို အနိုင်ရကတ်မှာ နံပါတ် ${t.card_no} ကတ် ဖြစ်ပါတယ်။`);
+        return setStatus(`(${t.card_no}) ကတ် ဘင်ဂိုအောင်ပြီ။ ဆုငွေ ${(pool * 0.8).toFixed(2)} ရရှိပါပြီ။`);
       }
 
       const { error } = await supabase.rpc('claim_bingo_win', { p_ticket_id: ticketId });
-      if (error) return setStatus('Claim error: ' + error.message);
+      if (error) return setStatus('ဆုတောင်းဆိုမှု အမှား - ' + error.message);
       await refreshSupabase();
-      setStatus('BINGO အတည်ပြုပြီးပါပြီ။');
     };
 
     window.resetDemo = () => {
-      demo = defaultDemo();
-      saveDemo();
-      setStatus('Demo state reset ပြီးပါပြီ။');
+      realState = defaultRealState();
+      saveRealState();
+      lastAnnouncedKey = '';
+      setStatus('ကတ် ၅၀ အသစ်ဖြင့် ပြန်လည်စတင်ပြီးပါပြီ။');
     };
 
-    function renderCard(t, drawnSet, roomStatus) {
+    function renderCard(t, drawnSet, roomStatus, winnerTicketId) {
       const grid = t.grid || [];
-      const won = isBingo(grid, drawnSet) || t.status === 'won';
-      const mine = mode === 'demo' ? true : t.user_id === session?.user?.id;
+      const winCells = getWinningCells(grid, drawnSet);
+      const isWinner = t.id === winnerTicketId || t.status === 'won' || (roomStatus === 'finished' && winCells.size > 0);
+      const mine = mode === 'demo' ? t.is_purchased : t.user_id === session?.user?.id;
+      const canClaim = mine && roomStatus !== 'finished' && winCells.size > 0;
+      const canBuy = !t.is_purchased && roomStatus === 'open';
+
       return `
-        <div class="card ${won ? 'winner' : ''}">
+        <div class="card ${isWinner ? 'winner' : (!t.is_purchased ? 'available' : '')}">
           <div class="row" style="justify-content:space-between;">
-            <span class="badge">${mine ? 'My Card' : 'Player Card'}</span>
-            <span class="badge">${t.status || 'active'}</span>
+            <span class="badge ${isWinner ? 'gold' : ''}">
+              ${isWinner ? '🏆 အနိုင်ရ' : ''} (${t.card_no}) ကတ်
+            </span>
+            <span class="badge">
+              ${isWinner ? 'အနိုင်ရကတ်' : (!t.is_purchased ? 'ဝယ်ယူနိုင်' : (mine ? 'ကိုယ့်ကတ်' : 'ရောင်းပြီး'))}
+            </span>
           </div>
           <div class="grid">
             ${LETTERS.map(l => `<div class="cell free">${l}</div>`).join('')}
             ${grid.flatMap((row, r) => row.map((num, c) => {
-              if (r === 2 && c === 2) return `<div class="cell free">FREE</div>`;
+              if (r === 2 && c === 2) {
+                const cls = winCells.has(`${r},${c}`) ? 'win-line' : 'free';
+                return `<div class="cell ${cls}">အလွတ်</div>`;
+              }
+              const isWinCell = winCells.has(`${r},${c}`);
               const marked = drawnSet.has(num);
-              return `<div class="cell ${marked ? 'marked' : ''}">${num}</div>`;
+              const cls = isWinCell ? 'win-line' : (marked ? 'marked' : '');
+              return `<div class="cell ${cls}">${num}</div>`;
             })).join('')}
           </div>
-          ${mine && roomStatus !== 'finished' && isBingo(grid, drawnSet) ? `
+          ${canBuy ? `
             <div style="margin-top:8px;">
-              <button class="green" style="width:100%;" onclick="claimBingo('${t.id}')">CLAIM BINGO!</button>
+              <button class="green" style="width:100%;" onclick="buySpecificCard('${t.id}')">
+                (${t.card_no}) ကတ် ဝယ်မည်
+              </button>
+            </div>
+          ` : ''}
+          ${canClaim ? `
+            <div style="margin-top:8px;">
+              <button class="gold" style="width:100%;" onclick="claimBingo('${t.id}')">ဘင်ဂိုတောင်းဆိုမည်</button>
             </div>
           ` : ''}
         </div>
@@ -490,26 +624,26 @@
 
     function render() {
       const app = document.getElementById('app');
-      const isHost = mode === 'demo' ? demo.role === 'host' : profile?.role === 'host';
-      const balance = mode === 'demo' ? demo.balance : Number(profile?.balance || 0);
-      const curRooms = mode === 'demo' ? demo.rooms : rooms;
+      const isHost = mode === 'demo' ? realState.role === 'host' : profile?.role === 'host';
+      const balance = mode === 'demo' ? realState.balance : Number(profile?.balance || 0);
+      const curRooms = mode === 'demo' ? realState.rooms : rooms;
       const curRoom = mode === 'demo'
-        ? (demo.rooms.find(r => r.id === demo.activeRoomId) || demo.rooms[0] || null)
+        ? (realState.rooms.find(r => r.id === realState.activeRoomId) || realState.rooms[0] || null)
         : activeRoom;
       const curTickets = mode === 'demo'
-        ? demo.tickets.filter(t => t.room_id === curRoom?.id)
+        ? realState.tickets.filter(t => t.room_id === curRoom?.id).sort((a, b) => a.card_no - b.card_no)
         : tickets;
-      const curRequests = mode === 'demo' ? demo.walletRequests : walletRequests;
+      const curRequests = mode === 'demo' ? realState.walletRequests : walletRequests;
 
       const settingsPanel = showSettings ? `
         <div class="panel">
-          <h3>Supabase Connection Settings</h3>
+          <h3>Supabase ချိတ်ဆက်မှု ဆက်တင်</h3>
           <form onsubmit="saveSupabaseConfig(event)" class="grid-2">
             <input id="cfg-url" type="url" value="${cfg.url || ''}" placeholder="https://xxxx.supabase.co" />
             <input id="cfg-key" type="text" value="${cfg.key || ''}" placeholder="anon public key" />
             <div class="row">
-              <button class="green" type="submit">Save & Connect</button>
-              <button class="ghost" type="button" onclick="clearSupabaseConfig()">Use Demo Mode</button>
+              <button class="green" type="submit">သိမ်းပြီး ချိတ်ဆက်မည်</button>
+              <button class="ghost" type="button" onclick="clearSupabaseConfig()">စမ်းသပ်ပွဲမုဒ်</button>
             </div>
           </form>
         </div>
@@ -519,18 +653,18 @@
         app.innerHTML = `
           <div class="panel" style="max-width:440px;margin:28px auto;">
             <div class="row" style="justify-content:space-between;">
-              <h2 style="margin:0;">75-Ball Bingo Room</h2>
-              <button class="ghost" onclick="toggleSettings()">Settings</button>
+              <h2 style="margin:0;">၇၅-လုံး ဘင်ဂိုခန်း</h2>
+              <button class="ghost" onclick="toggleSettings()">ဆက်တင်</button>
             </div>
             <p class="muted">${authMode === 'login' ? 'အကောင့်ဝင်ပါ' : 'အကောင့်သစ် ဖွင့်ပါ'}</p>
             <form onsubmit="handleAuth(event)" class="grid-2" style="grid-template-columns:1fr;">
-              <input id="auth-email" type="email" placeholder="Email" required />
-              <input id="auth-pass" type="password" placeholder="Password" required />
-              <button type="submit">${authMode === 'login' ? 'Login' : 'Register'}</button>
+              <input id="auth-email" type="email" placeholder="အီးမေးလ်" required />
+              <input id="auth-pass" type="password" placeholder="စကားဝှက်" required />
+              <button type="submit">${authMode === 'login' ? 'ဝင်မည်' : 'စာရင်းသွင်းမည်'}</button>
             </form>
             <div class="row" style="margin-top:10px;">
-              <button class="ghost" onclick="toggleAuthMode()">${authMode === 'login' ? 'Register' : 'Login'}</button>
-              <button class="ghost" onclick="clearSupabaseConfig()">Demo Mode</button>
+              <button class="ghost" onclick="toggleAuthMode()">${authMode === 'login' ? 'အကောင့်သစ်ဖွင့်ရန်' : 'အကောင့်ဝင်ရန်'}</button>
+              <button class="ghost" onclick="clearSupabaseConfig()">စမ်းသပ်ပွဲမုဒ်</button>
             </div>
             ${statusMsg ? `<p class="muted">${statusMsg}</p>` : ''}
           </div>
@@ -541,24 +675,33 @@
 
       const drawn = Array.isArray(curRoom?.drawn_numbers) ? curRoom.drawn_numbers : [];
       const drawnSet = new Set(drawn);
-      const totalPool = Number(curRoom?.ticket_price || 0) * curTickets.length;
+      const soldTickets = curTickets.filter(t => t.is_purchased);
+      const totalPool = Number(curRoom?.ticket_price || 0) * soldTickets.length;
       const winnerPrize = (totalPool * 0.8).toFixed(2);
       const hostFee = (totalPool * 0.2).toFixed(2);
+      const winnerTicket = curTickets.find(t => t.id === curRoom?.winner_ticket_id || t.status === 'won');
+
+      const filteredTickets = curTickets.filter(t => {
+        if (cardFilter === 'available') return !t.is_purchased;
+        if (cardFilter === 'mine') return mode === 'demo' ? t.is_purchased : t.user_id === session?.user?.id;
+        return true;
+      });
 
       app.innerHTML = `
         <div class="panel">
           <div class="row" style="justify-content:space-between;">
             <div>
-              <h2 style="margin:0;">75-Ball Bingo Room</h2>
+              <h2 style="margin:0;">၇၅-လုံး ဘင်ဂိုခန်း (ငွေအစစ်ပွဲ)</h2>
               <div class="muted">
-                Mode: <span class="badge">${mode.toUpperCase()}</span> ·
-                Role: <span class="badge">${isHost ? 'host' : 'player'}</span>
+                မုဒ် - <span class="badge">${mode === 'supabase' ? 'Supabase' : 'ဒေသတွင်းစမ်းသပ်'}</span> ·
+                ကဏ္ဍ - <span class="badge">${isHost ? 'ပွဲစီစဉ်သူ' : 'ကစားသမား'}</span>
               </div>
             </div>
             <div class="row">
-              <span class="badge">Balance: ${balance.toFixed(2)}</span>
-              <button class="ghost" onclick="toggleSettings()">Supabase Config</button>
-              ${mode === 'demo' ? `<button class="ghost" onclick="resetDemo()">Reset Demo</button>` : `<button class="ghost" onclick="logout()">Logout</button>`}
+              <span class="badge">လက်ကျန်ငွေ - ${balance.toFixed(2)}</span>
+              <button class="ghost" onclick="toggleVoice()">${voiceEnabled ? '🔊 အသံဖွင့်ထားသည်' : '🔇 အသံပိတ်ထားသည်'}</button>
+              <button class="ghost" onclick="toggleSettings()">Supabase ဆက်တင်</button>
+              ${mode === 'demo' ? `<button class="ghost" onclick="resetDemo()">ပွဲသစ်စမည်</button>` : `<button class="ghost" onclick="logout()">ထွက်မည်</button>`}
             </div>
           </div>
           ${statusMsg ? `<p class="muted" style="margin-top:8px;">${statusMsg}</p>` : ''}
@@ -566,31 +709,43 @@
 
         ${settingsPanel}
 
+        ${winnerTicket ? `
+          <div class="banner-win">
+            <div class="row" style="justify-content:space-between;">
+              <div>
+                <strong>🏆 ဘင်ဂို အနိုင်ရကတ် - (${winnerTicket.card_no}) ကတ်</strong>
+                <div class="muted">အနိုင်ရလိုင်းကို ရွှေရောင်ဖြင့် သီးခြားဖော်ပြထားပါသည်။</div>
+              </div>
+              <span class="badge gold">ဆုငွေ ၈၀% - ${winnerPrize}</span>
+            </div>
+          </div>
+        ` : ''}
+
         <div class="grid-2">
           <div class="panel">
-            <h3>Manual Wallet</h3>
+            <h3>ငွေသွင်း / ငွေထုတ်</h3>
             <form onsubmit="submitWalletRequest(event)" class="row">
               <select id="wr-type">
-                <option value="deposit">Deposit</option>
-                <option value="withdraw">Withdraw</option>
+                <option value="deposit">ငွေသွင်း</option>
+                <option value="withdraw">ငွေထုတ်</option>
               </select>
-              <input id="wr-amount" type="number" step="0.01" placeholder="Amount" required style="width:110px;" />
-              <input id="wr-note" type="text" placeholder="TXID / Note" style="flex:1;min-width:120px;" />
-              <button type="submit">Submit</button>
+              <input id="wr-amount" type="number" step="0.01" placeholder="ပမာဏ" required style="width:110px;" />
+              <input id="wr-note" type="text" placeholder="TXID / မှတ်ချက်" style="flex:1;min-width:120px;" />
+              <button type="submit">တင်မည်</button>
             </form>
             <table style="margin-top:10px;">
-              <thead><tr><th>Type</th><th>Amount</th><th>Status</th>${isHost ? '<th>Action</th>' : ''}</tr></thead>
+              <thead><tr><th>အမျိုးအစား</th><th>ပမာဏ</th><th>အခြေအနေ</th>${isHost ? '<th>လုပ်ဆောင်ချက်</th>' : ''}</tr></thead>
               <tbody>
                 ${curRequests.map(wr => `
                   <tr>
-                    <td>${wr.type}</td>
+                    <td>${wr.type === 'withdraw' ? 'ငွေထုတ်' : 'ငွေသွင်း'}</td>
                     <td>${wr.amount}</td>
-                    <td>${wr.status}</td>
+                    <td>${wr.status === 'approved' ? 'အတည်ပြုပြီး' : (wr.status === 'rejected' ? 'ငြင်းပယ်ပြီး' : 'စောင့်ဆိုင်းဆဲ')}</td>
                     ${isHost ? `
                       <td>
                         ${wr.status === 'pending' ? `
-                          <button class="green" onclick="reviewWalletRequest('${wr.id}','approved')">Approve</button>
-                          <button class="danger" onclick="reviewWalletRequest('${wr.id}','rejected')">Reject</button>
+                          <button class="green" onclick="reviewWalletRequest('${wr.id}','approved')">အတည်ပြု</button>
+                          <button class="danger" onclick="reviewWalletRequest('${wr.id}','rejected')">ငြင်းပယ်</button>
                         ` : '-'}
                       </td>
                     ` : ''}
@@ -601,20 +756,20 @@
           </div>
 
           <div class="panel">
-            <h3>Rooms</h3>
+            <h3>အခန်းများ (ကတ် ၅၀ အလိုလိုထုတ်ပေးသည်)</h3>
             ${isHost ? `
               <form onsubmit="createRoom(event)" class="row" style="margin-bottom:10px;">
-                <input id="room-title" type="text" placeholder="Room name" required style="flex:1;" />
-                <input id="room-price" type="number" step="0.01" placeholder="Price" required style="width:100px;" />
-                <button class="green" type="submit">Create</button>
+                <input id="room-title" type="text" placeholder="အခန်းအမည်" required style="flex:1;" />
+                <input id="room-price" type="number" step="0.01" placeholder="ကတ်ဈေး" required style="width:100px;" />
+                <button class="green" type="submit">ဖန်တီးမည်</button>
               </form>
             ` : ''}
             <div class="row">
               ${curRooms.map(r => `
                 <button class="${curRoom?.id === r.id ? '' : 'ghost'}" onclick="selectRoom('${r.id}')">
-                  ${r.title} (${r.status})
+                  ${r.title} (${r.status === 'finished' ? 'ပြီးဆုံး' : 'ဖွင့်ထား'})
                 </button>
-              `).join('') || '<span class="muted">Room မရှိသေးပါ</span>'}
+              `).join('') || '<span class="muted">အခန်း မရှိသေးပါ</span>'}
             </div>
           </div>
         </div>
@@ -625,24 +780,33 @@
               <div>
                 <h3 style="margin:0;">${curRoom.title}</h3>
                 <div class="muted">
-                  Ticket: ${curRoom.ticket_price} · Tickets: ${curTickets.length} ·
-                  Pool: ${totalPool.toFixed(2)} (80%: ${winnerPrize} / 20%: ${hostFee})
+                  ကတ်ဈေး - ${curRoom.ticket_price} · ရောင်းပြီး - ${soldTickets.length}/${TOTAL_CARDS} ·
+                  ကျန်ကတ် - ${TOTAL_CARDS - soldTickets.length} ·
+                  စုစုပေါင်း - ${totalPool.toFixed(2)} (၈၀% ဆု - ${winnerPrize} / ၂၀% ခ - ${hostFee})
                 </div>
               </div>
               <div class="row">
-                <button class="green" onclick="buyTicket()">Buy Ticket</button>
-                ${isHost && curRoom.status !== 'finished' ? `<button class="warn" onclick="drawNextBall()">Draw Ball</button>` : ''}
+                ${isHost && curRoom.status !== 'finished' ? `<button class="warn" onclick="drawNextBall()">ဘောလုံးနှိုက်မည်</button>` : ''}
               </div>
             </div>
             <div class="ball-box" style="margin-top:12px;">
-              ${drawn.slice(-8).reverse().map(n => `<div class="ball">${letterFor(n)}<br>${n}</div>`).join('') || '<span class="muted">ဘောလုံး မနှိုက်ရသေးပါ</span>'}
+              ${drawn.slice(-8).reverse().map((n, idx) => `
+                <div class="ball ${idx === 0 ? 'latest' : ''}">${letterFor(n)}<br>${n}</div>
+              `).join('') || '<span class="muted">ဘောလုံး မနှိုက်ရသေးပါ</span>'}
             </div>
           </div>
 
           <div class="panel">
-            <h3>Cards (${curTickets.length})</h3>
+            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+              <h3 style="margin:0;">ကတ်ရွေးချယ်ရန် (${filteredTickets.length}/${curTickets.length})</h3>
+              <div class="row">
+                <button class="${cardFilter === 'all' ? '' : 'ghost'}" onclick="setFilter('all')">အားလုံး (၅၀)</button>
+                <button class="${cardFilter === 'available' ? '' : 'ghost'}" onclick="setFilter('available')">ရောင်းရန်ကျန်</button>
+                <button class="${cardFilter === 'mine' ? '' : 'ghost'}" onclick="setFilter('mine')">ကိုယ့်ကတ်များ</button>
+              </div>
+            </div>
             <div class="cards">
-              ${curTickets.map(t => renderCard(t, drawnSet, curRoom.status)).join('') || '<span class="muted">Ticket မရှိသေးပါ</span>'}
+              ${filteredTickets.map(t => renderCard(t, drawnSet, curRoom.status, curRoom.winner_ticket_id)).join('')}
             </div>
           </div>
         ` : ''}
