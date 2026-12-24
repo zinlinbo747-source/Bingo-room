@@ -100,14 +100,61 @@
     .win-prize { font-size: 20px; font-weight: 800; color: #86efac; margin: 10px 0 16px; }
     .ball-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .ball {
-      width: 58px; height: 58px; border-radius: 50%;
+      width: 54px; height: 54px; border-radius: 50%;
       display: grid; place-items: center; font-weight: 800; line-height: 1.05; text-align: center;
       background: var(--card-2); border: 2px solid var(--accent-2);
     }
     .ball.latest {
-      width: 72px; height: 72px; font-size: 18px;
+      width: 68px; height: 68px; font-size: 17px;
       border-color: var(--gold);
       box-shadow: 0 0 18px rgba(250,204,21,.45);
+    }
+    .drawn-board {
+      margin-top: 12px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .drawn-cols {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .drawn-col-head {
+      text-align: center;
+      font-weight: 800;
+      padding: 5px;
+      border-radius: 6px;
+      background: #0284c7;
+      color: #fff;
+    }
+    .drawn-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+      min-height: 28px;
+    }
+    .drawn-chip {
+      padding: 3px 7px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--accent);
+      color: #052e16;
+    }
+    .drawn-chip.last {
+      background: var(--gold);
+      color: #1a1300;
+    }
+    .drawn-order {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.6;
+      word-break: break-word;
     }
     .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 12px; }
     .card {
@@ -165,10 +212,11 @@
     let ticketSub = null;
     let statusMsg = '';
     let showSettings = false;
+    let showAllDrawn = true;
     let voiceEnabled = true;
     let cardFilter = 'all';
     let lastAnnouncedKey = '';
-    let winModal = null; // { cardNo, prize, roomTitle }
+    let winModal = null;
 
     let realState = loadRealState();
 
@@ -429,6 +477,7 @@
       announceText(`ဘင်ဂို အောင်သွားပါပြီ။ အနိုင်ရကတ်မှာ နံပါတ် ${winModal.cardNo} ကတ် ဖြစ်ပါတယ်။ ဆုငွေ ${winModal.prize} ဖြစ်ပါတယ်။`, true);
     };
     window.toggleSettings = () => { showSettings = !showSettings; render(); };
+    window.toggleAllDrawn = () => { showAllDrawn = !showAllDrawn; render(); };
     window.toggleVoice = () => {
       voiceEnabled = !voiceEnabled;
       if (voiceEnabled) announceText('အသံကြော်ငြာ ဖွင့်ထားပါပြီ။');
@@ -595,7 +644,7 @@
         const next = pool[Math.floor(Math.random() * pool.length)];
         room.drawn_numbers = [...used, next];
         saveRealState();
-        const msg = `နှိုက်ပြီးသား - ${letterFor(next)}-${next}`;
+        const msg = `နှိုက်ပြီးသား - ${letterFor(next)}-${next} (${room.drawn_numbers.length}/75)`;
         announceText(`ဘောလုံး ${letterFor(next)} နံပါတ် ${next}`, false);
         return setStatus(msg);
       }
@@ -679,6 +728,42 @@
           ${canClaim ? `
             <div style="margin-top:8px;">
               <button class="gold" style="width:100%;" onclick="claimBingo('${t.id}')">ဘင်ဂိုတောင်းဆိုမည်</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderDrawnBoard(drawn) {
+      const lastNum = drawn[drawn.length - 1];
+      const byCol = { B: [], I: [], N: [], G: [], O: [] };
+      drawn.forEach(n => byCol[letterFor(n)].push(n));
+      Object.values(byCol).forEach(arr => arr.sort((a, b) => a - b));
+
+      return `
+        <div class="drawn-board">
+          <div class="row" style="justify-content:space-between;">
+            <strong>ထွက်သမျှ ဘောလုံးစာရင်း (စုစုပေါင်း ${drawn.length}/75 လုံး)</strong>
+            <button class="ghost" style="padding:5px 10px;font-size:12px;" onclick="toggleAllDrawn()">
+              ${showAllDrawn ? 'ဝှက်မည်' : 'ပြမည်'}
+            </button>
+          </div>
+          ${showAllDrawn ? `
+            <div class="drawn-cols">
+              ${LETTERS.map(l => `
+                <div>
+                  <div class="drawn-col-head">${l} (${byCol[l].length})</div>
+                  <div class="drawn-chips">
+                    ${byCol[l].map(n => `
+                      <span class="drawn-chip ${n === lastNum ? 'last' : ''}">${n}</span>
+                    `).join('') || '<span class="muted">-</span>'}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+            <div class="drawn-order">
+              <strong>ထွက်စဉ်:</strong>
+              ${drawn.map((n, i) => `#${i + 1} ${letterFor(n)}-${n}`).join(', ') || 'မရှိသေးပါ'}
             </div>
           ` : ''}
         </div>
@@ -862,18 +947,21 @@
                 <div class="muted">
                   ကတ်ဈေး - ${curRoom.ticket_price} · ရောင်းပြီး - ${soldTickets.length}/${TOTAL_CARDS} ·
                   ကျန်ကတ် - ${TOTAL_CARDS - soldTickets.length} ·
+                  <strong>ထွက်ပြီး - ${drawn.length}/75 လုံး</strong> ·
                   စုစုပေါင်း - ${totalPool.toFixed(2)} (၈၀% ဆု - ${winnerPrize} / ၂၀% ခ - ${hostFee})
                 </div>
               </div>
               <div class="row">
+                <span class="badge gold">ထွက်ပြီး ${drawn.length}/75</span>
                 ${isHost && curRoom.status !== 'finished' ? `<button class="warn" onclick="drawNextBall()">ဘောလုံးနှိုက်မည်</button>` : ''}
               </div>
             </div>
             <div class="ball-box" style="margin-top:12px;">
-              ${drawn.slice(-8).reverse().map((n, idx) => `
+              ${drawn.slice(-12).reverse().map((n, idx) => `
                 <div class="ball ${idx === 0 ? 'latest' : ''}">${letterFor(n)}<br>${n}</div>
               `).join('') || '<span class="muted">ဘောလုံး မနှိုက်ရသေးပါ</span>'}
             </div>
+            ${renderDrawnBoard(drawn)}
           </div>
 
           <div class="panel">
