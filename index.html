@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="my">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>75-Ball Bingo Room</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-2: #0b1220;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --accent-2: #38bdf8;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .app { max-width: 1080px; margin: 0 auto; padding: 14px; }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    input, select, button {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 14px;
+    }
+    input, select { background: var(--card-2); color: var(--text); }
+    button {
+      cursor: pointer;
+      background: var(--accent-2);
+      color: #06131f;
+      font-weight: 700;
+      border: none;
+    }
+    button.green { background: var(--accent); color: #052e16; }
+    button.warn { background: var(--warn); color: #1f1300; }
+    button.danger { background: var(--danger); color: #fff; }
+    button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .muted { color: var(--muted); font-size: 13px; }
+    .badge {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+    }
+    .ball-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .ball {
+      width: 58px; height: 58px; border-radius: 50%;
+      display: grid; place-items: center; font-weight: 800; line-height: 1.05; text-align: center;
+      background: var(--card-2); border: 2px solid var(--accent-2);
+    }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    .card {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .card.winner { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(34,197,94,.35); }
+    .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px; }
+    .cell {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 9px 4px;
+      text-align: center;
+      font-weight: 700;
+      user-select: none;
+    }
+    .cell.marked { background: var(--accent); color: #052e16; }
+    .cell.free { background: #0284c7; color: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px; text-align: left; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="app" class="app"></div>
+
+  <script type="module">
+    const LETTERS = ['B', 'I', 'N', 'G', 'O'];
+    const CFG_KEY = 'bingo_supabase_cfg_v1';
+    const DEMO_KEY = 'bingo_demo_state_v1';
+
+    let supabase = null;
+    let cfg = loadCfg();
+    let mode = cfg.url && cfg.key ? 'supabase' : 'demo';
+
+    let session = null;
+    let profile = null;
+    let authMode = 'login';
+    let rooms = [];
+    let activeRoom = null;
+    let tickets = [];
+    let walletRequests = [];
+    let roomSub = null;
+    let ticketSub = null;
+    let statusMsg = '';
+    let showSettings = false;
+
+    let demo = loadDemo();
+
+    function loadCfg() {
+      try {
+        return JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+      } catch { return {}; }
+    }
+
+    function saveCfg(url, key) {
+      cfg = { url: url.trim(), key: key.trim() };
+      localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+    }
+
+    function defaultDemo() {
+      const rId = 'demo-room-1';
+      return {
+        role: 'host',
+        balance: 500,
+        rooms: [{ id: rId, title: 'Demo Room #1', ticket_price: 50, status: 'open', drawn_numbers: [] }],
+        activeRoomId: rId,
+        tickets: [],
+        walletRequests: []
+      };
+    }
+
+    function loadDemo() {
+      try {
+        const d = JSON.parse(localStorage.getItem(DEMO_KEY) || 'null');
+        return d && Array.isArray(d.rooms) ? d : defaultDemo();
+      } catch { return defaultDemo(); }
+    }
+
+    function saveDemo() {
+      localStorage.setItem(DEMO_KEY, JSON.stringify(demo));
+    }
+
+    function setStatus(msg) {
+      statusMsg = msg;
+      render();
+    }
+
+    function letterFor(num) {
+      if (num <= 15) return 'B';
+      if (num <= 30) return 'I';
+      if (num <= 45) return 'N';
+      if (num <= 60) return 'G';
+      return 'O';
+    }
+
+    function generateCardNumbers() {
+      const ranges = [[1,15],[16,30],[31,45],[46,60],[61,75]];
+      const cols = ranges.map(([min, max]) => {
+        const pool = [];
+        for (let i = min; i <= max; i++) pool.push(i);
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [pool[i], pool[j]] = [pool[j], pool[i]];
+        }
+        return pool.slice(0, 5);
+      });
+      const grid = [];
+      for (let r = 0; r < 5; r++) {
+        const row = [];
+        for (let c = 0; c < 5; c++) row.push(r === 2 && c === 2 ? 0 : cols[c][r]);
+        grid.push(row);
+      }
+      return grid;
+    }
+
+    function isBingo(grid, drawnSet) {
+      if (!Array.isArray(grid) || grid.length !== 5) return false;
+      const marked = (r, c) => (r === 2 && c === 2) || drawnSet.has(grid[r][c]);
+      for (let i = 0; i < 5; i++) {
+        if ([0,1,2,3,4].every(c => marked(i, c))) return true;
+        if ([0,1,2,3,4].every(r => marked(r, i))) return true;
+      }
+      if ([0,1,2,3,4].every(i => marked(i, i))) return true;
+      if ([0,1,2,3,4].every(i => marked(i, 4 - i))) return true;
+      return false;
+    }
+
+    async function initSupabase() {
+      if (!cfg.url || !cfg.key) {
+        supabase = null;
+        mode = 'demo';
+        return;
+      }
+      try {
+        const mod = await import('https://esm.sh/@supabase/supabase-js@2.45.4');
+        supabase = mod.createClient(cfg.url, cfg.key, {
+          auth: { persistSession: true, autoRefreshToken: true }
+        });
+        mode = 'supabase';
+        const { data } = await supabase.auth.getSession();
+        session = data.session;
+        supabase.auth.onAuthStateChange(async (_ev, nextSession) => {
+          session = nextSession;
+          await refreshSupabase();
+        });
+        await refreshSupabase();
+      } catch (err) {
+        mode = 'demo';
+        setStatus('Supabase ချိတ်မရသေးပါ (Demo Mode သုံးနေသည်): ' + err.message);
+      }
+    }
+
+    async function refreshSupabase() {
+      if (!supabase) return;
+      if (session?.user) {
+        const { data: p } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
+        profile = p || { id: session.user.id, role: 'player', balance: 0 };
+        const q = supabase.from('wallet_requests').select('*').order('created_at', { ascending: false });
+        const { data: wr } = profile.role === 'host' ? await q : await q.eq('user_id', session.user.id);
+        walletRequests = wr || [];
+      } else {
+        profile = null;
+        walletRequests = [];
+      }
+
+      const { data: rs } = await supabase.from('rooms').select('*').order('created_at', { ascending: false });
+      rooms = rs || [];
+      activeRoom = activeRoom ? (rooms.find(r => r.id === activeRoom.id) || rooms[0] || null) : (rooms[0] || null);
+
+      if (activeRoom) {
+        const { data: ts } = await supabase.from('tickets').select('*').eq('room_id', activeRoom.id).order('created_at', { ascending: false });
+        tickets = ts || [];
+      } else {
+        tickets = [];
+      }
+      subscribeRealtime();
+      render();
+    }
+
+    function subscribeRealtime() {
+      if (!supabase) return;
+      if (roomSub) supabase.removeChannel(roomSub);
+      if (ticketSub) supabase.removeChannel(ticketSub);
+
+      roomSub = supabase.channel('rooms-live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => refreshSupabase())
+        .subscribe();
+
+      if (activeRoom) {
+        ticketSub = supabase.channel('tickets-' + activeRoom.id)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets', filter: `room_id=eq.${activeRoom.id}` }, () => refreshSupabase())
+          .subscribe();
+      }
+    }
+
+    window.toggleSettings = () => { showSettings = !showSettings; render(); };
+
+    window.saveSupabaseConfig = async (e) => {
+      e.preventDefault();
+      const url = document.getElementById('cfg-url').value;
+      const key = document.getElementById('cfg-key').value;
+      saveCfg(url, key);
+      showSettings = false;
+      await initSupabase();
+      setStatus(cfg.url && cfg.key ? 'Supabase Config သိမ်းပြီး ချိတ်ဆက်ပြီးပါပြီ။' : 'Demo Mode သို့ ပြောင်းပြီးပါပြီ။');
+    };
+
+    window.clearSupabaseConfig = async () => {
+      localStorage.removeItem(CFG_KEY);
+      cfg = {};
+      supabase = null;
+      session = null;
+      mode = 'demo';
+      showSettings = false;
+      setStatus('Demo Mode သို့ ပြန်ပြောင်းပြီးပါပြီ။');
+    };
+
+    window.toggleAuthMode = () => { authMode = authMode === 'login' ? 'register' : 'login'; render(); };
+
+    window.handleAuth = async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value.trim();
+      const password = document.getElementById('auth-pass').value;
+      const res = authMode === 'register'
+        ? await supabase.auth.signUp({ email, password })
+        : await supabase.auth.signInWithPassword({ email, password });
+      if (res.error) return setStatus('Auth error: ' + res.error.message);
+      setStatus('အောင်မြင်ပါသည်။');
+    };
+
+    window.logout = async () => {
+      if (supabase) await supabase.auth.signOut();
+      session = null;
+      profile = null;
+      render();
+    };
+
+    window.submitWalletRequest = async (e) => {
+      e.preventDefault();
+      const type = document.getElementById('wr-type').value;
+      const amount = Number(document.getElementById('wr-amount').value);
+      const note = document.getElementById('wr-note').value.trim();
+      if (!amount || amount <= 0) return setStatus('ပမာဏ မှန်ကန်စွာ ထည့်ပါ။');
+
+      if (mode === 'demo') {
+        demo.walletRequests.unshift({
+          id: 'wr-' + Date.now(),
+          user_id: 'demo-user',
+          type,
+          amount,
+          note,
+          status: 'pending'
+        });
+        saveDemo();
+        return setStatus('Demo wallet request တင်ပြီးပါပြီ။');
+      }
+
+      const { error } = await supabase.from('wallet_requests').insert({
+        user_id: session.user.id, type, amount, note, status: 'pending'
+      });
+      if (error) return setStatus('Request error: ' + error.message);
+      await refreshSupabase();
+      setStatus('Request တင်ပြီးပါပြီ။');
+    };
+
+    window.reviewWalletRequest = async (id, action) => {
+      if (mode === 'demo') {
+        const wr = demo.walletRequests.find(x => x.id === id);
+        if (!wr || wr.status !== 'pending') return;
+        wr.status = action;
+        if (action === 'approved') {
+          demo.balance = wr.type === 'deposit'
+            ? Number(demo.balance) + Number(wr.amount)
+            : Math.max(0, Number(demo.balance) - Number(wr.amount));
+        }
+        saveDemo();
+        return setStatus(`Demo ${action} ပြီးပါပြီ။`);
+      }
+
+      const { error } = await supabase.rpc('review_wallet_request', { p_request_id: id, p_action: action });
+      if (error) return setStatus('Review error: ' + error.message);
+      await refreshSupabase();
+      setStatus(`Review ${action} ပြီးပါပြီ။`);
+    };
+
+    window.createRoom = async (e) => {
+      e.preventDefault();
+      const title = document.getElementById('room-title').value.trim();
+      const ticket_price = Number(document.getElementById('room-price').value);
+      if (!title || ticket_price <= 0) return;
+
+      if (mode === 'demo') {
+        const r = { id: 'room-' + Date.now(), title, ticket_price, status: 'open', drawn_numbers: [] };
+        demo.rooms.unshift(r);
+        demo.activeRoomId = r.id;
+        saveDemo();
+        return setStatus('Demo Room ဖန်တီးပြီးပါပြီ။');
+      }
+
+      const { error } = await supabase.from('rooms').insert({
+        title, ticket_price, status: 'open', drawn_numbers: [], host_id: session.user.id
+      });
+      if (error) return setStatus('Room error: ' + error.message);
+      await refreshSupabase();
+      setStatus('Room ဖန်တီးပြီးပါပြီ။');
+    };
+
+    window.selectRoom = async (id) => {
+      if (mode === 'demo') {
+        demo.activeRoomId = id;
+        saveDemo();
+        return render();
+      }
+      activeRoom = rooms.find(r => r.id === id) || null;
+      await refreshSupabase();
+    };
+
+    window.buyTicket = async () => {
+      const room = mode === 'demo' ? demo.rooms.find(r => r.id === demo.activeRoomId) : activeRoom;
+      if (!room) return;
+      const grid = generateCardNumbers();
+
+      if (mode === 'demo') {
+        const price = Number(room.ticket_price || 0);
+        if (demo.balance < price) return setStatus('Demo balance မလုံလောက်ပါ။');
+        demo.balance -= price;
+        demo.tickets.unshift({
+          id: 't-' + Date.now(),
+          room_id: room.id,
+          user_id: 'demo-user',
+          grid,
+          status: 'active'
+        });
+        saveDemo();
+        return setStatus('Demo Ticket ဝယ်ပြီးပါပြီ။');
+      }
+
+      const { error } = await supabase.rpc('buy_bingo_ticket', { p_room_id: room.id, p_grid: grid });
+      if (error) return setStatus('Ticket error: ' + error.message);
+      await refreshSupabase();
+      setStatus('Ticket ဝယ်ပြီးပါပြီ။');
+    };
+
+    window.drawNextBall = async () => {
+      const room = mode === 'demo' ? demo.rooms.find(r => r.id === demo.activeRoomId) : activeRoom;
+      if (!room) return;
+
+      if (mode === 'demo') {
+        const used = new Set(room.drawn_numbers || []);
+        const pool = [];
+        for (let n = 1; n <= 75; n++) if (!used.has(n)) pool.push(n);
+        if (!pool.length) return setStatus('ဘောလုံး ၇၅ လုံး စုံပါပြီ။');
+        const next = pool[Math.floor(Math.random() * pool.length)];
+        room.drawn_numbers = [...used, next];
+        saveDemo();
+        return setStatus(`နှိုက်ပြီးသား: ${letterFor(next)}-${next}`);
+      }
+
+      const { error } = await supabase.rpc('draw_bingo_ball', { p_room_id: room.id });
+      if (error) return setStatus('Draw error: ' + error.message);
+      await refreshSupabase();
+      setStatus('ဘောလုံးအသစ် နှိုက်ပြီးပါပြီ။');
+    };
+
+    window.claimBingo = async (ticketId) => {
+      if (mode === 'demo') {
+        const t = demo.tickets.find(x => x.id === ticketId);
+        const room = demo.rooms.find(r => r.id === t?.room_id);
+        if (!t || !room) return;
+        const drawnSet = new Set(room.drawn_numbers || []);
+        if (!isBingo(t.grid, drawnSet)) return setStatus('BINGO မပြည့်သေးပါ။');
+        const roomTickets = demo.tickets.filter(x => x.room_id === room.id);
+        const pool = Number(room.ticket_price || 0) * roomTickets.length;
+        demo.balance += pool * 0.8;
+        t.status = 'won';
+        room.status = 'finished';
+        saveDemo();
+        return setStatus(`BINGO! 80% ဆုငွေ ${(pool * 0.8).toFixed(2)} ရရှိပါပြီ။`);
+      }
+
+      const { error } = await supabase.rpc('claim_bingo_win', { p_ticket_id: ticketId });
+      if (error) return setStatus('Claim error: ' + error.message);
+      await refreshSupabase();
+      setStatus('BINGO အတည်ပြုပြီးပါပြီ။');
+    };
+
+    window.resetDemo = () => {
+      demo = defaultDemo();
+      saveDemo();
+      setStatus('Demo state reset ပြီးပါပြီ။');
+    };
+
+    function renderCard(t, drawnSet, roomStatus) {
+      const grid = t.grid || [];
+      const won = isBingo(grid, drawnSet) || t.status === 'won';
+      const mine = mode === 'demo' ? true : t.user_id === session?.user?.id;
+      return `
+        <div class="card ${won ? 'winner' : ''}">
+          <div class="row" style="justify-content:space-between;">
+            <span class="badge">${mine ? 'My Card' : 'Player Card'}</span>
+            <span class="badge">${t.status || 'active'}</span>
+          </div>
+          <div class="grid">
+            ${LETTERS.map(l => `<div class="cell free">${l}</div>`).join('')}
+            ${grid.flatMap((row, r) => row.map((num, c) => {
+              if (r === 2 && c === 2) return `<div class="cell free">FREE</div>`;
+              const marked = drawnSet.has(num);
+              return `<div class="cell ${marked ? 'marked' : ''}">${num}</div>`;
+            })).join('')}
+          </div>
+          ${mine && roomStatus !== 'finished' && isBingo(grid, drawnSet) ? `
+            <div style="margin-top:8px;">
+              <button class="green" style="width:100%;" onclick="claimBingo('${t.id}')">CLAIM BINGO!</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      const isHost = mode === 'demo' ? demo.role === 'host' : profile?.role === 'host';
+      const balance = mode === 'demo' ? demo.balance : Number(profile?.balance || 0);
+      const curRooms = mode === 'demo' ? demo.rooms : rooms;
+      const curRoom = mode === 'demo'
+        ? (demo.rooms.find(r => r.id === demo.activeRoomId) || demo.rooms[0] || null)
+        : activeRoom;
+      const curTickets = mode === 'demo'
+        ? demo.tickets.filter(t => t.room_id === curRoom?.id)
+        : tickets;
+      const curRequests = mode === 'demo' ? demo.walletRequests : walletRequests;
+
+      const settingsPanel = showSettings ? `
+        <div class="panel">
+          <h3>Supabase Connection Settings</h3>
+          <form onsubmit="saveSupabaseConfig(event)" class="grid-2">
+            <input id="cfg-url" type="url" value="${cfg.url || ''}" placeholder="https://xxxx.supabase.co" />
+            <input id="cfg-key" type="text" value="${cfg.key || ''}" placeholder="anon public key" />
+            <div class="row">
+              <button class="green" type="submit">Save & Connect</button>
+              <button class="ghost" type="button" onclick="clearSupabaseConfig()">Use Demo Mode</button>
+            </div>
+          </form>
+        </div>
+      ` : '';
+
+      if (mode === 'supabase' && !session) {
+        app.innerHTML = `
+          <div class="panel" style="max-width:440px;margin:28px auto;">
+            <div class="row" style="justify-content:space-between;">
+              <h2 style="margin:0;">75-Ball Bingo Room</h2>
+              <button class="ghost" onclick="toggleSettings()">Settings</button>
+            </div>
+            <p class="muted">${authMode === 'login' ? 'အကောင့်ဝင်ပါ' : 'အကောင့်သစ် ဖွင့်ပါ'}</p>
+            <form onsubmit="handleAuth(event)" class="grid-2" style="grid-template-columns:1fr;">
+              <input id="auth-email" type="email" placeholder="Email" required />
+              <input id="auth-pass" type="password" placeholder="Password" required />
+              <button type="submit">${authMode === 'login' ? 'Login' : 'Register'}</button>
+            </form>
+            <div class="row" style="margin-top:10px;">
+              <button class="ghost" onclick="toggleAuthMode()">${authMode === 'login' ? 'Register' : 'Login'}</button>
+              <button class="ghost" onclick="clearSupabaseConfig()">Demo Mode</button>
+            </div>
+            ${statusMsg ? `<p class="muted">${statusMsg}</p>` : ''}
+          </div>
+          ${settingsPanel}
+        `;
+        return;
+      }
+
+      const drawn = Array.isArray(curRoom?.drawn_numbers) ? curRoom.drawn_numbers : [];
+      const drawnSet = new Set(drawn);
+      const totalPool = Number(curRoom?.ticket_price || 0) * curTickets.length;
+      const winnerPrize = (totalPool * 0.8).toFixed(2);
+      const hostFee = (totalPool * 0.2).toFixed(2);
+
+      app.innerHTML = `
+        <div class="panel">
+          <div class="row" style="justify-content:space-between;">
+            <div>
+              <h2 style="margin:0;">75-Ball Bingo Room</h2>
+              <div class="muted">
+                Mode: <span class="badge">${mode.toUpperCase()}</span> ·
+                Role: <span class="badge">${isHost ? 'host' : 'player'}</span>
+              </div>
+            </div>
+            <div class="row">
+              <span class="badge">Balance: ${balance.toFixed(2)}</span>
+              <button class="ghost" onclick="toggleSettings()">Supabase Config</button>
+              ${mode === 'demo' ? `<button class="ghost" onclick="resetDemo()">Reset Demo</button>` : `<button class="ghost" onclick="logout()">Logout</button>`}
+            </div>
+          </div>
+          ${statusMsg ? `<p class="muted" style="margin-top:8px;">${statusMsg}</p>` : ''}
+        </div>
+
+        ${settingsPanel}
+
+        <div class="grid-2">
+          <div class="panel">
+            <h3>Manual Wallet</h3>
+            <form onsubmit="submitWalletRequest(event)" class="row">
+              <select id="wr-type">
+                <option value="deposit">Deposit</option>
+                <option value="withdraw">Withdraw</option>
+              </select>
+              <input id="wr-amount" type="number" step="0.01" placeholder="Amount" required style="width:110px;" />
+              <input id="wr-note" type="text" placeholder="TXID / Note" style="flex:1;min-width:120px;" />
+              <button type="submit">Submit</button>
+            </form>
+            <table style="margin-top:10px;">
+              <thead><tr><th>Type</th><th>Amount</th><th>Status</th>${isHost ? '<th>Action</th>' : ''}</tr></thead>
+              <tbody>
+                ${curRequests.map(wr => `
+                  <tr>
+                    <td>${wr.type}</td>
+                    <td>${wr.amount}</td>
+                    <td>${wr.status}</td>
+                    ${isHost ? `
+                      <td>
+                        ${wr.status === 'pending' ? `
+                          <button class="green" onclick="reviewWalletRequest('${wr.id}','approved')">Approve</button>
+                          <button class="danger" onclick="reviewWalletRequest('${wr.id}','rejected')">Reject</button>
+                        ` : '-'}
+                      </td>
+                    ` : ''}
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="panel">
+            <h3>Rooms</h3>
+            ${isHost ? `
+              <form onsubmit="createRoom(event)" class="row" style="margin-bottom:10px;">
+                <input id="room-title" type="text" placeholder="Room name" required style="flex:1;" />
+                <input id="room-price" type="number" step="0.01" placeholder="Price" required style="width:100px;" />
+                <button class="green" type="submit">Create</button>
+              </form>
+            ` : ''}
+            <div class="row">
+              ${curRooms.map(r => `
+                <button class="${curRoom?.id === r.id ? '' : 'ghost'}" onclick="selectRoom('${r.id}')">
+                  ${r.title} (${r.status})
+                </button>
+              `).join('') || '<span class="muted">Room မရှိသေးပါ</span>'}
+            </div>
+          </div>
+        </div>
+
+        ${curRoom ? `
+          <div class="panel">
+            <div class="row" style="justify-content:space-between;">
+              <div>
+                <h3 style="margin:0;">${curRoom.title}</h3>
+                <div class="muted">
+                  Ticket: ${curRoom.ticket_price} · Tickets: ${curTickets.length} ·
+                  Pool: ${totalPool.toFixed(2)} (80%: ${winnerPrize} / 20%: ${hostFee})
+                </div>
+              </div>
+              <div class="row">
+                <button class="green" onclick="buyTicket()">Buy Ticket</button>
+                ${isHost && curRoom.status !== 'finished' ? `<button class="warn" onclick="drawNextBall()">Draw Ball</button>` : ''}
+              </div>
+            </div>
+            <div class="ball-box" style="margin-top:12px;">
+              ${drawn.slice(-8).reverse().map(n => `<div class="ball">${letterFor(n)}<br>${n}</div>`).join('') || '<span class="muted">ဘောလုံး မနှိုက်ရသေးပါ</span>'}
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>Cards (${curTickets.length})</h3>
+            <div class="cards">
+              ${curTickets.map(t => renderCard(t, drawnSet, curRoom.status)).join('') || '<span class="muted">Ticket မရှိသေးပါ</span>'}
+            </div>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    initSupabase().then(render);
+  </script>
+</body>
+</html>
