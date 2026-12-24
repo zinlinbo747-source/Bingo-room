@@ -65,12 +65,39 @@
     }
     .badge.gold { border-color: var(--gold); color: var(--gold); font-weight: 700; }
     .banner-win {
-      background: linear-gradient(135deg, rgba(250,204,21,.22), rgba(34,197,94,.22));
+      background: linear-gradient(135deg, rgba(250,204,21,.26), rgba(34,197,94,.26));
       border: 2px solid var(--gold);
       border-radius: 12px;
       padding: 12px 14px;
       margin-bottom: 12px;
+      animation: pulseGlow 1.4s ease-in-out infinite alternate;
     }
+    @keyframes pulseGlow {
+      from { box-shadow: 0 0 8px rgba(250,204,21,.25); }
+      to { box-shadow: 0 0 24px rgba(250,204,21,.7); }
+    }
+    .win-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, .82);
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      z-index: 9999;
+    }
+    .win-modal {
+      width: 100%;
+      max-width: 440px;
+      background: linear-gradient(180deg, #1e293b, #0f172a);
+      border: 3px solid var(--gold);
+      border-radius: 18px;
+      padding: 22px;
+      text-align: center;
+      box-shadow: 0 0 40px rgba(250,204,21,.45);
+    }
+    .win-trophy { font-size: 56px; line-height: 1.1; }
+    .win-title { font-size: 26px; font-weight: 900; color: var(--gold); margin: 8px 0; }
+    .win-prize { font-size: 20px; font-weight: 800; color: #86efac; margin: 10px 0 16px; }
     .ball-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .ball {
       width: 58px; height: 58px; border-radius: 50%;
@@ -93,7 +120,7 @@
     .card.winner {
       border: 2px solid var(--gold);
       background: #172013;
-      box-shadow: 0 0 0 3px rgba(250,204,21,.28);
+      box-shadow: 0 0 0 3px rgba(250,204,21,.35);
       order: -1;
     }
     .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px; }
@@ -141,6 +168,7 @@
     let voiceEnabled = true;
     let cardFilter = 'all';
     let lastAnnouncedKey = '';
+    let winModal = null; // { cardNo, prize, roomTitle }
 
     let realState = loadRealState();
 
@@ -214,6 +242,29 @@
       render();
     }
 
+    function playWinFanfare() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          const t = ctx.currentTime + idx * 0.13;
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.16, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.34);
+        });
+        if (navigator.vibrate) navigator.vibrate([160, 80, 260]);
+      } catch {}
+    }
+
     function playChime() {
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -233,8 +284,9 @@
       } catch {}
     }
 
-    function announceText(text) {
-      playChime();
+    function announceText(text, isWin = false) {
+      if (isWin) playWinFanfare();
+      else playChime();
       if (!voiceEnabled || !('speechSynthesis' in window)) return;
       try {
         window.speechSynthesis.cancel();
@@ -290,12 +342,15 @@
 
       if (room.winner_ticket_id) {
         const wt = roomTickets.find(t => t.id === room.winner_ticket_id);
-        announceText(`ဘင်ဂို အနိုင်ရကတ်မှာ နံပါတ် ${wt?.card_no || ''} ကတ် ဖြစ်ပါတယ်။`);
+        const soldCount = roomTickets.filter(t => t.is_purchased).length;
+        const prize = (Number(room.ticket_price || 0) * soldCount * 0.8).toFixed(2);
+        winModal = { cardNo: wt?.card_no || '?', prize, roomTitle: room.title };
+        announceText(`ဘင်ဂို အောင်သွားပါပြီ။ အနိုင်ရကတ်မှာ နံပါတ် ${wt?.card_no || ''} ကတ် ဖြစ်ပါတယ်။`, true);
         return;
       }
       if (drawn.length > 0) {
         const last = drawn[drawn.length - 1];
-        announceText(`ဘောလုံး ${letterFor(last)} နံပါတ် ${last}`);
+        announceText(`ဘောလုံး ${letterFor(last)} နံပါတ် ${last}`, false);
       }
     }
 
@@ -368,6 +423,11 @@
       }
     }
 
+    window.closeWinModal = () => { winModal = null; render(); };
+    window.replayWinVoice = () => {
+      if (!winModal) return;
+      announceText(`ဘင်ဂို အောင်သွားပါပြီ။ အနိုင်ရကတ်မှာ နံပါတ် ${winModal.cardNo} ကတ် ဖြစ်ပါတယ်။ ဆုငွေ ${winModal.prize} ဖြစ်ပါတယ်။`, true);
+    };
     window.toggleSettings = () => { showSettings = !showSettings; render(); };
     window.toggleVoice = () => {
       voiceEnabled = !voiceEnabled;
@@ -536,7 +596,7 @@
         room.drawn_numbers = [...used, next];
         saveRealState();
         const msg = `နှိုက်ပြီးသား - ${letterFor(next)}-${next}`;
-        announceText(`ဘောလုံး ${letterFor(next)} နံပါတ် ${next}`);
+        announceText(`ဘောလုံး ${letterFor(next)} နံပါတ် ${next}`, false);
         return setStatus(msg);
       }
 
@@ -554,13 +614,15 @@
         if (!isBingo(t.grid, drawnSet)) return setStatus('ဘင်ဂို မပြည့်သေးပါ။');
         const soldCount = realState.tickets.filter(x => x.room_id === room.id && x.is_purchased).length;
         const pool = Number(room.ticket_price || 0) * soldCount;
-        realState.balance += pool * 0.8;
+        const prize = (pool * 0.8).toFixed(2);
+        realState.balance += Number(prize);
         t.status = 'won';
         room.winner_ticket_id = t.id;
         room.status = 'finished';
         saveRealState();
-        announceText(`ဘင်ဂို အနိုင်ရကတ်မှာ နံပါတ် ${t.card_no} ကတ် ဖြစ်ပါတယ်။`);
-        return setStatus(`(${t.card_no}) ကတ် ဘင်ဂိုအောင်ပြီ။ ဆုငွေ ${(pool * 0.8).toFixed(2)} ရရှိပါပြီ။`);
+        winModal = { cardNo: t.card_no, prize, roomTitle: room.title };
+        announceText(`ဘင်ဂို အောင်သွားပါပြီ။ အနိုင်ရကတ်မှာ နံပါတ် ${t.card_no} ကတ် ဖြစ်ပါတယ်။ ဆုငွေ ${prize} ဖြစ်ပါတယ်။`, true);
+        return setStatus(`🏆 (${t.card_no}) ကတ် ဘင်ဂိုအောင်ပြီ။ ဆုငွေ ${prize} ရရှိပါပြီ။`);
       }
 
       const { error } = await supabase.rpc('claim_bingo_win', { p_ticket_id: ticketId });
@@ -572,6 +634,7 @@
       realState = defaultRealState();
       saveRealState();
       lastAnnouncedKey = '';
+      winModal = null;
       setStatus('ကတ် ၅၀ အသစ်ဖြင့် ပြန်လည်စတင်ပြီးပါပြီ။');
     };
 
@@ -687,7 +750,24 @@
         return true;
       });
 
+      const modalHtml = winModal ? `
+        <div class="win-modal-backdrop">
+          <div class="win-modal">
+            <div class="win-trophy">🏆</div>
+            <div class="win-title">ဘင်ဂို အောင်ပြီ!</div>
+            <div class="badge gold" style="font-size:16px;padding:6px 14px;">(${winModal.cardNo}) ကတ် အနိုင်ရ</div>
+            <div class="muted" style="margin-top:10px;">${winModal.roomTitle || ''}</div>
+            <div class="win-prize">ဆုငွေ (၈၀%) - ${winModal.prize}</div>
+            <div class="row" style="justify-content:center;">
+              <button class="gold" onclick="replayWinVoice()">🔊 ထပ်ကြော်ငြာမည်</button>
+              <button class="green" onclick="closeWinModal()">ပိတ်မည်</button>
+            </div>
+          </div>
+        </div>
+      ` : '';
+
       app.innerHTML = `
+        ${modalHtml}
         <div class="panel">
           <div class="row" style="justify-content:space-between;">
             <div>
